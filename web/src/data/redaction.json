@@ -1,0 +1,183 @@
+{
+  "caught": 368,
+  "harmless": 384,
+  "harmlessKept": 384,
+  "harmlessKinds": [
+    {
+      "kept": 64,
+      "name": "private IP",
+      "total": 64
+    },
+    {
+      "kept": 32,
+      "name": "request id",
+      "total": 32
+    },
+    {
+      "kept": 32,
+      "name": "commit hash",
+      "total": 32
+    },
+    {
+      "kept": 32,
+      "name": "pod name",
+      "total": 32
+    },
+    {
+      "kept": 32,
+      "name": "trace id",
+      "total": 32
+    },
+    {
+      "kept": 32,
+      "name": "duration",
+      "total": 32
+    },
+    {
+      "kept": 32,
+      "name": "port",
+      "total": 32
+    },
+    {
+      "kept": 32,
+      "name": "version",
+      "total": 32
+    },
+    {
+      "kept": 32,
+      "name": "stack frame",
+      "total": 32
+    },
+    {
+      "kept": 32,
+      "name": "token count",
+      "total": 32
+    },
+    {
+      "kept": 32,
+      "name": "HTTP status",
+      "total": 32
+    }
+  ],
+  "kinds": [
+    {
+      "caught": 24,
+      "group": "secret",
+      "name": "AWS access key",
+      "planted": 24
+    },
+    {
+      "caught": 24,
+      "group": "secret",
+      "name": "GitHub token",
+      "planted": 24
+    },
+    {
+      "caught": 16,
+      "group": "secret",
+      "name": "Slack token",
+      "planted": 16
+    },
+    {
+      "caught": 16,
+      "group": "secret",
+      "name": "Stripe key",
+      "planted": 16
+    },
+    {
+      "caught": 24,
+      "group": "secret",
+      "name": "AI provider API key",
+      "planted": 24
+    },
+    {
+      "caught": 16,
+      "group": "secret",
+      "name": "Google API key",
+      "planted": 16
+    },
+    {
+      "caught": 16,
+      "group": "secret",
+      "name": "npm token",
+      "planted": 16
+    },
+    {
+      "caught": 24,
+      "group": "secret",
+      "name": "JWT",
+      "planted": 24
+    },
+    {
+      "caught": 24,
+      "group": "secret",
+      "name": "Bearer token",
+      "planted": 24
+    },
+    {
+      "caught": 32,
+      "group": "secret",
+      "name": "Password",
+      "planted": 40
+    },
+    {
+      "caught": 24,
+      "group": "secret",
+      "name": "Credentials in a URL",
+      "planted": 24
+    },
+    {
+      "caught": 8,
+      "group": "secret",
+      "name": "Private key",
+      "planted": 8
+    },
+    {
+      "caught": 16,
+      "group": "secret",
+      "name": "Session cookie",
+      "planted": 16
+    },
+    {
+      "caught": 32,
+      "group": "secret",
+      "name": "Generic API key",
+      "planted": 32
+    },
+    {
+      "caught": 16,
+      "group": "personal",
+      "name": "Email address",
+      "planted": 16
+    },
+    {
+      "caught": 16,
+      "group": "personal",
+      "name": "Card number",
+      "planted": 16
+    },
+    {
+      "caught": 16,
+      "group": "personal",
+      "name": "Public IP address",
+      "planted": 16
+    },
+    {
+      "caught": 16,
+      "group": "personal",
+      "name": "Phone number",
+      "planted": 16
+    },
+    {
+      "caught": 8,
+      "group": "personal",
+      "name": "US social security number",
+      "planted": 8
+    }
+  ],
+  "komp": "0.2.0",
+  "misses": [
+    "Password: WARN user alice typed {} as their username"
+  ],
+  "planted": 376
+}

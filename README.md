@@ -146,7 +146,7 @@ the clipboard: text in, text out.
 
 | step | what it does | example |
 |---|---|---|
-| **1. parse** | split into records: timestamp, level, message, stack-trace lines. Understands plain text, JSON (incl. pino), logfmt, klog, syslog, nginx/Apache access logs, and Docker, containerd, `kubectl --prefix` and Docker Compose wrappers | `2026-…Z ERROR db refused` → time `10:00:04`, level `ERROR`, message `db refused` |
+| **1. parse** | split into records: timestamp, level, message, stack-trace lines. Understands plain text, JSON (incl. pino), logfmt, klog, syslog, Android logcat, Apache error logs, HDFS and Blue Gene/L style headers, nginx/Apache access logs, and Docker, containerd, `kubectl --prefix` and Docker Compose wrappers | `2026-…Z ERROR db refused` → time `10:00:04`, level `ERROR`, message `db refused` |
 | **2. hoist** | what *every* line shares moves into the header once | `[pod/api-7d9f-x2k4]`, `service=orders` |
 | **3. mine** | [Drain](https://github.com/logpai/Drain3)-style template mining in `src/drain.rs`: whitespace tokens, masks for IDs, IPs, hex and numbers, a fixed-depth tree and a similarity check. Compact punctuation-heavy lines are split by character class | `user alice logged in`, `user bob logged in` → one template |
 | **4. group** | tokens that differ inside a template become slots, with count, time range and all slot values | `status=200`, `status=503` → `status=␁` |
@@ -195,6 +195,34 @@ Across all four logs, against common shell shortcuts:
 Tokens are estimated at about 4 characters each. The facts come from komp's own tests, and komp
 was built against these logs, so expect smaller gaps on other logs.
 
+## Tested on logs it has never seen
+
+The numbers above come from komp's own test logs, which it was built against. So it is
+also measured on 16 public logs from [Loghub](https://github.com/logpai/loghub) (2,000 lines
+each, from Android phones to the Blue Gene/L supercomputer), where people wrote down every
+event in advance. The parser was improved using 8 of them; the other 8 were held out and not
+looked at while changing komp.
+
+| | tuning half | held-out half |
+|---|---:|---:|
+| fewer tokens | 95.7% | 95.7% |
+| error and warning events kept | 141 of 151 | 104 of 110 |
+
+An event counts as kept when every fixed word of its Loghub template is still in the summary.
+Run it with `python3 scripts/eval_loghub.py`; CI fails if any log drops below 90% fewer tokens
+or 85% of its error and warning events.
+
+Other checks that run on every change:
+
+- **Privacy check**: 19 kinds of fake secrets and personal data planted in realistic log lines
+  (`tests/redaction.rs`). It removes 368 of 376 and keeps all 384 harmless values such as private
+  IPs, request IDs and commit hashes. The misses are a password typed into a username field,
+  which pattern matching cannot recognise.
+- **Robustness**: 3,000 random and broken inputs (`tests/robustness.rs`) and weekly
+  coverage-guided fuzzing of the compressor, privacy check and hook (`fuzz/`, cargo-fuzz).
+- **The website's numbers**: `scripts/verify.py` runs the tests, this evaluation and a benchmark
+  before every website deploy, so the "verified" section shows results for the live commit.
+
 ## Use it
 
 From the terminal:
@@ -233,6 +261,9 @@ src/
 tests/
   fixtures/    realistic logs: Go/logfmt, Node/JSON, Java/Spring, kubelet/klog
   fixtures.rs  checks each is ≥95% smaller and still contains the key facts
+  robustness.rs  random and malformed inputs never panic and stay bounded
+  redaction.rs   catch rate of the privacy check on planted secrets
+fuzz/          cargo-fuzz targets for the compressor, privacy check and hook
 brand/         logo, favicons, app icons
 web/           the website (Next.js + Tailwind), a Turborepo workspace deployed to GitHub Pages
 scripts/       benchmarks, comparison and demo data, plus image generators for the site
@@ -263,7 +294,10 @@ Colours: ink `#0F1419`, paper `#E8ECF1`.
 ## Develop
 
 ```bash
-cargo test                 # unit tests + fixture tests
+cargo test                 # unit, fixture, CLI, robustness and redaction tests
+python3 scripts/eval_loghub.py    # held-out evaluation on public Loghub logs
+python3 scripts/verify.py         # everything the website quotes, writes web/src/data/
+cd fuzz && cargo +nightly fuzz run compress   # fuzzing (also: guard, hook)
 cargo build --release      # build target/release/komp
 cargo install --path .     # install your local build as `komp`
 

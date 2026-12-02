@@ -1,0 +1,109 @@
+{
+ "recorded": "2026-12-02",
+ "runs": 11,
+ "scaleRuns": 5,
+ "binaryMB": 2.77,
+ "system": {
+  "chip": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "cores": 4,
+  "memoryGB": 16,
+  "os": "Ubuntu 24.04.5 LTS",
+  "arch": "x86_64"
+ },
+ "logs": [
+  {
+   "key": "go",
+   "label": "Go",
+   "lines": 2001,
+   "sizeMB": 0.29,
+   "ms": 34.21,
+   "cpuMs": 33.31,
+   "memoryMB": 15.57,
+   "memoryShare": 0.097,
+   "mbPerSecond": 8.5
+  },
+  {
+   "key": "java",
+   "label": "Spring Boot",
+   "lines": 1350,
+   "sizeMB": 0.157,
+   "ms": 24.4,
+   "cpuMs": 24.16,
+   "memoryMB": 15.7,
+   "memoryShare": 0.098,
+   "mbPerSecond": 6.4
+  },
+  {
+   "key": "node",
+   "label": "Node.js",
+   "lines": 1200,
+   "sizeMB": 0.227,
+   "ms": 20.26,
+   "cpuMs": 19.68,
+   "memoryMB": 15.7,
+   "memoryShare": 0.098,
+   "mbPerSecond": 11.2
+  },
+  {
+   "key": "k8s",
+   "label": "kubelet",
+   "lines": 700,
+   "sizeMB": 0.149,
+   "ms": 20.79,
+   "cpuMs": 20.33,
+   "memoryMB": 15.7,
+   "memoryShare": 0.098,
+   "mbPerSecond": 7.2
+  }
+ ],
+ "scale": [
+  {
+   "lines": 2001,
+   "sizeMB": 0.29,
+   "ms": 36.16,
+   "cpuMs": 34.35,
+   "memoryMB": 15.97,
+   "memoryShare": 0.099
+  },
+  {
+   "lines": 4002,
+   "sizeMB": 0.58,
+   "ms": 55.86,
+   "cpuMs": 52.3,
+   "memoryMB": 16.47,
+   "memoryShare": 0.102
+  },
+  {
+   "lines": 10005,
+   "sizeMB": 1.45,
+   "ms": 107.46,
+   "cpuMs": 106.84,
+   "memoryMB": 17.78,
+   "memoryShare": 0.111
+  },
+  {
+   "lines": 20010,
+   "sizeMB": 2.9,
+   "ms": 199.81,
+   "cpuMs": 198.09,
+   "memoryMB": 25.73,
+   "memoryShare": 0.16
+  },
+  {
+   "lines": 50025,
+   "sizeMB": 7.24,
+   "ms": 483.79,
+   "cpuMs": 479.73,
+   "memoryMB": 50.91,
+   "memoryShare": 0.316
+  },
+  {
+   "lines": 100050,
+   "sizeMB": 14.49,
+   "ms": 1020.64,
+   "cpuMs": 996.77,
+   "memoryMB": 91.89,
+   "memoryShare": 0.571
+  }
+ ]
+}
