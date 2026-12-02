@@ -21,3 +21,8 @@ serde_json = "1"
 
 [profile.release]
 strip = true
+
+# The regex engine is slow without optimisation, which makes the robustness tests
+# take minutes. Optimise dependencies even in debug and test builds.
+[profile.dev.package."*"]
+opt-level = 3
