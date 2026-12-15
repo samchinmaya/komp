@@ -22,6 +22,19 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
 
+  # komp on 16 public logs it was not built against (Loghub). Fails if token
+  # savings or kept error templates fall below the floors in the script.
+  heldout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: .cache/loghub
+          key: loghub-2k-v1
+      - run: cargo build --release --locked
+      - run: python3 scripts/eval_loghub.py --check
+
   website:
     runs-on: ubuntu-latest
     steps:

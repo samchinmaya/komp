@@ -35,6 +35,11 @@ pattern!(
     KEY_VALUE,
     r#"(?i)((?:\\?["'])?[a-z0-9_.-]*(password|passwd|passphrase|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|session[_-]?id|credential|auth[_-]?key)[a-z0-9_.-]*(?:\\?["'])?\s*[:=]\s*)(\\?"[^"]*"|'[^']*'|[^\s,;&})\]]+)"#
 );
+// Command-line flags: `--password hunter2`, `--api-key=abc` (the `=` form is also KEY_VALUE's)
+pattern!(
+    CLI_FLAG,
+    r#"(?i)((?:^|\s)--?[a-z0-9-]*(?:password|passwd|passphrase|secret|token|api-?key|access-?key)[a-z0-9-]*\s+)("[^"]*"|'[^']*'|[^\s"'-][^\s"']*)"#
+);
 pattern!(CARD, r"\b(?:4\d{3}|5[1-5]\d{2}|2[2-7]\d{2}|6011|65\d{2}|3[47]\d{2})(?:[ -]?\d){9,15}\b");
 pattern!(SSN, r"\b\d{3}-\d{2}-\d{4}\b");
 pattern!(EMAIL, r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b");
@@ -150,6 +155,14 @@ pub fn redact(text: &str) -> Checked {
             _ => SECRET.to_string(),
         };
         Some(format!("{}{masked}", &c[1]))
+    });
+
+    out = replace(&CLI_FLAG, &out, &mut report.secrets, |c| {
+        let value = &c[2];
+        if is_harmless("", value) || value.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(format!("{}{SECRET}", &c[1]))
     });
 
     // Personal data.
@@ -284,6 +297,9 @@ mod tests {
             ("jwt eyJhbGciOiJI.eyJzdWIiOiIx.abcDEF123", "eyJhbG"),
             ("Cookie: sid=abc; theme=dark", "sid=abc"),
             ("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----", "AAAA"),
+            ("mysql -u root --password hunter2 orders", "hunter2"),
+            ("deploy --api-key 'abc123' --env prod", "abc123"),
+            ("run --token=abc123 --max-tokens 4096", "abc123"),
         ] {
             let result = redact(input);
             assert!(!result.text.contains(secret), "{input} -> {}", result.text);

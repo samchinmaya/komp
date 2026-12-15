@@ -1,5 +1,9 @@
 # Builds the Next.js site in web/ as static files and publishes it to
 # GitHub Pages: https://samchinmaya.github.io/komp
+#
+# Before building, scripts/verify.py runs the tests, the held-out evaluation and
+# a benchmark, so every number in the site's "Verified" section comes from the
+# commit being deployed.
 name: Website
 
 on:
@@ -7,6 +11,11 @@ on:
     branches: [master]
     paths:
       - "web/**"
+      - "src/**"
+      - "tests/**"
+      - "scripts/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "package.json"
       - "package-lock.json"
       - "turbo.json"
@@ -35,6 +44,21 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: .cache/loghub
+          key: loghub-2k-v1
+      - name: Download the latest release to compare with
+        run: |
+          mkdir -p "$RUNNER_TEMP/baseline"
+          if gh release download --repo "$GITHUB_REPOSITORY" --pattern 'komp-x86_64-unknown-linux-musl.tar.gz' --dir "$RUNNER_TEMP/baseline"; then
+            tar -xzf "$RUNNER_TEMP/baseline/komp-x86_64-unknown-linux-musl.tar.gz" -C "$RUNNER_TEMP/baseline"
+            echo "KOMP_BASELINE=$RUNNER_TEMP/baseline/komp" >> "$GITHUB_ENV"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Run the checks the website quotes
+        run: python3 scripts/verify.py
       - run: npm ci
       - run: npm run build
         env:

@@ -5,13 +5,18 @@ Each run starts a fresh process on a log file with output discarded. Time is
 wall-clock; CPU and peak memory come from the kernel's rusage for that process.
 Reported values are medians.
 
-Usage: cargo build --release && python3 scripts/benchmark.py
+Runs on macOS and Linux. CI runs it on every website deploy and writes the
+result to web/src/data/benchmarks-ci.json instead (see --out).
+
+Usage: cargo build --release && python3 scripts/benchmark.py [--out PATH] [--quick]
+--quick uses fewer runs, for CI.
 """
 import json
 import os
 import platform
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import date
@@ -27,14 +32,42 @@ LOGS = [
     ("node", "Node.js", "node-json-payments.log"),
     ("k8s", "kubelet", "kubelet-crashloop.log"),
 ]
-RUNS = 41
-SCALE_RUNS = 15
+QUICK = "--quick" in sys.argv
+RUNS = 11 if QUICK else 41
+SCALE_RUNS = 5 if QUICK else 15
+if "--out" in sys.argv:
+    OUT = Path(sys.argv[sys.argv.index("--out") + 1]).resolve()
 SCALES = [1, 2, 5, 10, 25, 50]
 MB = 1024 * 1024
 
 
 def sysctl(name):
     return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def system_details():
+    if platform.system() == "Darwin":
+        memory_bytes = int(sysctl("hw.memsize"))
+        chip, os_name = sysctl("machdep.cpu.brand_string"), f"macOS {platform.mac_ver()[0]}"
+    elif platform.system() == "Linux":
+        meminfo = Path("/proc/meminfo").read_text()
+        memory_bytes = int(meminfo.split("MemTotal:")[1].split()[0]) * 1024
+        cpuinfo = Path("/proc/cpuinfo").read_text()
+        chip = next((l.split(":", 1)[1].strip() for l in cpuinfo.splitlines() if l.startswith("model name")), platform.processor())
+        release = dict(
+            line.split("=", 1) for line in Path("/etc/os-release").read_text().splitlines() if "=" in line
+        )
+        os_name = release.get("PRETTY_NAME", "Linux").strip('"')
+    else:
+        raise SystemExit("this script reads macOS or Linux system details")
+    return {
+        "chip": chip,
+        "cores": os.cpu_count(),
+        "memoryGB": round(memory_bytes / 1024**3),
+        "os": os_name,
+        "arch": platform.machine(),
+        "memoryBytes": memory_bytes,
+    }
 
 
 def run_once(path):
@@ -46,8 +79,9 @@ def run_once(path):
     process.returncode = os.waitstatus_to_exitcode(status)
     if process.returncode != 0:
         raise SystemExit(f"komp failed on {path}: exit {process.returncode}")
-    # macOS reports ru_maxrss in bytes.
-    return elapsed * 1000, (usage.ru_utime + usage.ru_stime) * 1000, usage.ru_maxrss / MB
+    # macOS reports ru_maxrss in bytes, Linux in kilobytes.
+    rss = usage.ru_maxrss if platform.system() == "Darwin" else usage.ru_maxrss * 1024
+    return elapsed * 1000, (usage.ru_utime + usage.ru_stime) * 1000, rss / MB
 
 
 def measure(path, runs):
@@ -57,11 +91,10 @@ def measure(path, runs):
 
 
 def main():
-    if platform.system() != "Darwin":
-        raise SystemExit("this script reads macOS system details")
     if not KOMP.exists():
         raise SystemExit("build first: cargo build --release")
-    memory_bytes = int(sysctl("hw.memsize"))
+    system = system_details()
+    memory_bytes = system.pop("memoryBytes")
     system_mb = memory_bytes / MB
 
     logs = []
@@ -102,13 +135,7 @@ def main():
         "runs": RUNS,
         "scaleRuns": SCALE_RUNS,
         "binaryMB": round(KOMP.stat().st_size / MB, 2),
-        "system": {
-            "chip": sysctl("machdep.cpu.brand_string"),
-            "cores": int(sysctl("hw.ncpu")),
-            "memoryGB": round(memory_bytes / 1024**3),
-            "os": f"macOS {platform.mac_ver()[0]}",
-            "arch": platform.machine(),
-        },
+        "system": system,
         "logs": logs,
         "scale": scale,
     }, ensure_ascii=False, indent=1) + "\n")

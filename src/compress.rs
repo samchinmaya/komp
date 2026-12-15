@@ -3,8 +3,9 @@
 //! The pipeline, one function per step:
 //!
 //! 1. `parse`: split the text into records (timestamp, level, message, stack-trace
-//!    lines). Understands plain text, JSON, logfmt, klog, syslog, nginx/Apache access
-//!    logs, and Docker, containerd, `kubectl --prefix` and Compose wrappers.
+//!    lines). Understands plain text, JSON, logfmt, klog, syslog, Android logcat,
+//!    Apache error logs, HDFS and Blue Gene/L headers, nginx/Apache access logs, and
+//!    Docker, containerd, `kubectl --prefix` and Compose wrappers.
 //! 2. `hoist`: anything every line shares (a `[pod/api-…]` tag, `env=prod`) moves into
 //!    the header once instead of repeating per line.
 //! 3. mine: Drain (`drain.rs`) finds which messages share a template.
@@ -326,6 +327,24 @@ lazy_regex!(ISO_TS, r"^\[?(\d{4}[-/]\d{2}[-/]\d{2})[T ](\d{2}:\d{2}:\d{2})(?:[.,
 lazy_regex!(KLOG, r"^([IWEF])(\d{2})(\d{2}) (\d{2}:\d{2}:\d{2})\.\d+\s+\d+ (\S+:\d+)\] ?");
 // syslog: Nov 18 10:00:01 host app[123]: msg
 lazy_regex!(SYSLOG, r"^([A-Z][a-z]{2} [ \d]\d) (\d{2}:\d{2}:\d{2}) ?");
+// Android logcat: 03-17 16:13:38.811  1702  2395 D WindowManager: msg (pid and tid dropped)
+lazy_regex!(LOGCAT, r"^(\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})\.\d+\s+\d+\s+\d+\s+([VDIWEFA])\s+");
+// C ctime, used by the Apache error log: [Sun Dec 04 04:47:44 2005] [error] msg
+lazy_regex!(
+    CTIME,
+    r"^\[?(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) +(\d{1,2}) (\d{2}:\d{2}:\d{2})(?:\.\d+)? (\d{4})\]? ?"
+);
+// Hadoop HDFS and other log4j setups: 081109 203615 msg (yyMMdd HHmmss)
+lazy_regex!(COMPACT_TS, r"^(\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01]) ([01]\d|2[0-3])([0-5]\d)([0-5]\d) ");
+// 20171223-22:15:29:606|msg  (date, then an unpadded time, then a separator)
+lazy_regex!(DASHED_TS, r"^(\d{4})(\d{2})(\d{2})-(\d{1,2}):(\d{1,2}):(\d{1,2})(?:[:.]\d+)?[|\s]\s*");
+// Supercomputer RAS logs (Blue Gene/L, Thunderbird): `- 1117838570 2005.06.03 rest`,
+// an alert tag (`-` for none), epoch seconds and the date.
+lazy_regex!(EPOCH_PREFIX, r"^(\S+) (\d{10}) \d{4}\.\d{2}\.\d{2} ");
+// A timestamp among the header fields before a level: 2005-06-03-15.42.50.675872
+lazy_regex!(HEADER_TIME, r"^(\d{4}-\d{2}-\d{2})[-T ](\d{2})[.:](\d{2})[.:](\d{2})(?:[.,]\d+)?$");
+// Any non-space run, to walk the first fields of a line.
+lazy_regex!(FIELD, r"\S+");
 // INFO msg / [error] msg / WARN: msg  at the start of the message
 lazy_regex!(
     LEVEL_PREFIX,
@@ -437,10 +456,7 @@ fn unwrap_line(line: &str) -> Unwrapped<'_> {
 /// An nginx or Apache access line. The HTTP status gives it a severity.
 fn parse_access(line: &str) -> Option<Record> {
     let c = ACCESS_LOG.captures(line)?;
-    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        .iter()
-        .position(|m| *m == &c[3])?
-        + 1;
+    let month = month_number(&c[3])?;
     let status: u16 = c[7].parse().ok()?;
     let level = match status {
         500.. => Level::Error,
@@ -516,6 +532,9 @@ fn parse(input: &str) -> Vec<Record> {
                 let end = c.get(0).unwrap().end();
                 level = Level::from_word(&c[2]);
                 message = format!("{}{}", &c[1], &message[end..]);
+            } else if let Some((found, rewritten)) = level_in_header(&message, &mut date, &mut time) {
+                level = found;
+                message = rewritten;
             } else if let Some(c) = LOGFMT_LEVEL.captures(&message) {
                 let m = c.get(0).unwrap();
                 level = Level::from_word(&c[1]);
@@ -565,7 +584,93 @@ fn split_timestamp(line: &str) -> (Option<String>, Option<String>, Level, String
         let date = c[1].split_whitespace().collect::<Vec<_>>().join(" ");
         return (Some(date), Some(c[2].to_string()), Level::Unknown, rest);
     }
+    if let Some(c) = LOGCAT.captures(line) {
+        let rest = line[c.get(0).unwrap().end()..].to_string();
+        let level = match &c[3] {
+            "V" => Level::Trace,
+            "A" => Level::Fatal,
+            letter => Level::from_word(letter),
+        };
+        return (Some(c[1].to_string()), Some(c[2].to_string()), level, rest);
+    }
+    if let Some(c) = CTIME.captures(line) {
+        let rest = line[c.get(0).unwrap().end()..].to_string();
+        let date = month_number(&c[1]).map(|m| format!("{}-{m:02}-{:0>2}", &c[4], &c[2]));
+        return (date, Some(c[3].to_string()), Level::Unknown, rest);
+    }
+    if let Some(c) = COMPACT_TS.captures(line) {
+        let rest = line[c.get(0).unwrap().end()..].to_string();
+        let date = format!("20{}-{}-{}", &c[1], &c[2], &c[3]);
+        return (Some(date), Some(format!("{}:{}:{}", &c[4], &c[5], &c[6])), Level::Unknown, rest);
+    }
+    if let Some(c) = DASHED_TS.captures(line) {
+        let rest = line[c.get(0).unwrap().end()..].to_string();
+        let date = format!("{}-{}-{}", &c[1], &c[2], &c[3]);
+        let time = format!("{:0>2}:{:0>2}:{:0>2}", &c[4], &c[5], &c[6]);
+        return (Some(date), Some(time), Level::Unknown, rest);
+    }
+    if let Some(c) = EPOCH_PREFIX.captures(line) {
+        let mut rest = line[c.get(0).unwrap().end()..].to_string();
+        if &c[1] != "-" {
+            rest = format!("{} {rest}", &c[1]);
+        }
+        let (date, time) = c[2].parse().map(split_epoch).unwrap_or((None, None));
+        return (date, time, Level::Unknown, rest);
+    }
     (None, None, Level::Unknown, line.to_string())
+}
+
+fn month_number(name: &str) -> Option<usize> {
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        .iter()
+        .position(|m| *m == name)
+        .map(|i| i + 1)
+}
+
+/// Many formats put a few header fields before an upper-case level:
+/// `148 INFO dfs.DataNode: …` (a process id) or
+/// `R02-M1-N0 2005-06-03-15.42.50.675872 R02-M1-N0 RAS KERNEL FATAL …` (Blue Gene/L).
+/// Find the level among the first fields and tidy the fields before it: process ids and
+/// timestamps would make every line unique, and a field repeated twice is shown once.
+fn level_in_header(message: &str, date: &mut Option<String>, time: &mut Option<String>) -> Option<(Level, String)> {
+    const LEVELS: [&str; 11] =
+        ["TRACE", "DEBUG", "INFO", "NOTICE", "WARN", "WARNING", "ERROR", "SEVERE", "FATAL", "CRITICAL", "PANIC"];
+    let fields: Vec<regex::Match> = FIELD.find_iter(message).take(7).collect();
+    let at = fields.iter().skip(1).position(|f| {
+        let word = f.as_str().trim_matches(|c| matches!(c, '[' | ']' | '(' | ')' | ':'));
+        LEVELS.contains(&word)
+    })? + 1;
+    // Header fields are ids, numbers, tags or upper-case names, not lower-case words:
+    // "the user saw an ERROR" is prose, not a level.
+    let header_like = |text: &str| {
+        text.bytes().any(|b| b.is_ascii_digit() || b"[]():./-_$@=".contains(&b))
+            || !text.bytes().any(|b| b.is_ascii_lowercase())
+    };
+    if !fields[..at].iter().all(|f| header_like(f.as_str())) {
+        return None;
+    }
+    let level_field = fields[at];
+    let mut kept: Vec<&str> = Vec::new();
+    for field in &fields[..at] {
+        let text = field.as_str();
+        if text.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if let Some(c) = HEADER_TIME.captures(text) {
+            if time.is_none() {
+                *date = Some(c[1].to_string());
+                *time = Some(format!("{}:{}:{}", &c[2], &c[3], &c[4]));
+            }
+            continue;
+        }
+        if !kept.contains(&text) {
+            kept.push(text);
+        }
+    }
+    let word = level_field.as_str().trim_matches(|c| matches!(c, '[' | ']' | '(' | ')' | ':'));
+    let rest = message[level_field.end()..].trim_start();
+    let rewritten = if kept.is_empty() { rest.to_string() } else { format!("{} {rest}", kept.join(" ")) };
+    Some((Level::from_word(word), rewritten))
 }
 
 /// A JSON log line, e.g. `{"level":"error","ts":"…","msg":"…","user":42}`.
@@ -1107,6 +1212,48 @@ mod tests {
         assert!(out.contains("ERROR db connection refused: 10.0.3.17:5432 ×2"), "{out}");
         assert!(out.contains("WARN  retrying in 4s (attempt 3/5)"), "{out}");
         assert_eq!(out.matches("[pod/api-7d9f-x2k4]").count(), 1, "tag appears once: {out}");
+    }
+
+    #[test]
+    fn more_timestamp_formats() {
+        // Android logcat: level letter, pid and tid dropped
+        let out = run(
+            "03-17 16:13:38.811  1702  2395 D WindowManager: a\n03-17 16:13:39.011  1702  2395 E WindowManager: b failed",
+        );
+        assert!(out.contains("03-17 16:13:38–16:13:39"), "{out}");
+        assert!(out.contains("ERROR WindowManager: b failed"), "{out}");
+        assert!(!out.contains("1702"), "{out}");
+
+        // Apache error log (C ctime)
+        let out = run(
+            "[Sun Dec 04 04:47:44 2005] [error] mod_jk child in error state 6\n[Sun Dec 04 04:51:08 2005] [notice] jk2_init() ok",
+        );
+        assert!(out.contains("2005-12-04 04:47:44–04:51:08"), "{out}");
+        assert!(out.contains("ERROR mod_jk child in error state 6"), "{out}");
+
+        // HDFS: yyMMdd HHmmss, then a process id before the level
+        let out = run("081109 203615 148 INFO dfs.DataNode: served\n081109 203807 222 WARN dfs.DataNode: slow");
+        assert!(out.contains("2008-11-09 20:36:15–20:38:07"), "{out}");
+        assert!(out.contains("WARN  dfs.DataNode: slow"), "{out}");
+        assert!(!out.contains("148"), "{out}");
+
+        // HealthApp-style: yyyyMMdd-H:m:s:ms|
+        let out = run("20171223-22:15:29:606|Step_LSC|30002312|on 1\n20171223-22:17:5:664|Step_LSC|30002312|on 2");
+        assert!(out.contains("2017-12-23 22:15:29–22:17:05"), "{out}");
+
+        // Blue Gene/L RAS: epoch prefix, then header fields and the level in the middle
+        let out = run(
+            "- 1117838570 2005.06.03 R02-M1-N0-C:J12-U11 2005-06-03-15.42.50.675872 R02-M1-N0-C:J12-U11 RAS KERNEL INFO cache ok\n\
+APPREAD 1117869872 2005.06.04 R04-M1-N4-I:J18-U11 2005-06-04-00.24.32.432192 R04-M1-N4-I:J18-U11 RAS APP FATAL ciod: failed to read",
+        );
+        assert!(out.contains("FATAL APPREAD R04-M1-N4-I:J18-U11 RAS APP ciod: failed to read"), "{out}");
+        assert!(!out.contains("675872"), "embedded timestamp removed: {out}");
+    }
+
+    #[test]
+    fn a_level_word_deep_in_prose_is_not_a_level() {
+        let out = run("2026-11-18T10:00:01Z the user asked why the ERROR banner shows\n2026-11-18T10:00:02Z ok");
+        assert!(out.contains("the user asked why the ERROR banner shows"), "{out}");
     }
 
     #[test]

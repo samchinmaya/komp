@@ -8,6 +8,7 @@ import { FocusText } from "@/components/FocusText";
 import { HeroVoxels } from "@/components/HeroVoxels";
 import { HoverIndex } from "@/components/HoverIndex";
 import { OrbProcess } from "@/components/OrbProcess";
+import { Verified } from "@/components/Verified";
 import { run } from "@/data/run";
 import { commands, demos, fmt, links, saving, tools, version } from "@/data/site";
 
@@ -40,6 +41,7 @@ const TOTAL_OUT = demos.reduce((sum, demo) => sum + demo.outTokens, 0);
 const NAV = [
   ["tokens", "#tokens"],
   ["benchmarks", "#benchmarks"],
+  ["verified", "#verified"],
   ["connect", "#connect"],
   ["compare", "#compare"],
   ["vs others", "#alternatives"],
@@ -178,6 +180,11 @@ export default function Home() {
         <section id="benchmarks" className={SECTION}>
           <Heading first="fast on your machine" second="light on memory" />
           <Benchmarks />
+        </section>
+
+        <section id="verified" className={SECTION}>
+          <Heading first="tested on logs" second="it has never seen" />
+          <Verified />
         </section>
 
         <section id="connect" className={SPLIT}>
