@@ -21,6 +21,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 /// Longest message kept from one log line.
@@ -38,11 +39,13 @@ pub struct Options {
     pub max_trace_lines: usize,
     /// Return the input unchanged when the summary wouldn't be smaller (tiny inputs).
     pub passthrough_small: bool,
+    /// Number each entry (`#1 …`) so a caller can ask for its original lines.
+    pub entry_ids: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { max_entries: 80, max_trace_lines: 12, passthrough_small: true }
+        Options { max_entries: 80, max_trace_lines: 12, passthrough_small: true, entry_ids: false }
     }
 }
 
@@ -51,6 +54,9 @@ pub struct Summary {
     pub text: String,
     pub input_lines: usize,
     pub input_chars: usize,
+    /// For each rendered entry, in output order, the input lines it came from
+    /// (0-based indexes into `input.lines()`). Empty when the input was returned unchanged.
+    pub entries: Vec<Vec<Range<usize>>>,
 }
 
 impl Summary {
@@ -81,7 +87,7 @@ pub fn compress(input: &str, opts: &Options) -> Summary {
 
     let mut records = parse(input);
     if records.is_empty() {
-        return Summary { text: "[komp] no log lines found".into(), input_lines, input_chars };
+        return Summary { text: "[komp] no log lines found".into(), input_lines, input_chars, entries: Vec::new() };
     }
 
     let shared = hoist(&mut records);
@@ -225,7 +231,13 @@ pub fn compress(input: &str, opts: &Options) -> Summary {
         out.push_str(&format!("levels: {}\n", levels.join(" · ")));
     }
 
-    for entry in rendered.iter().flatten() {
+    let mut entries = Vec::new();
+    for (group, entry) in groups.iter().zip(&rendered) {
+        let Some(entry) = entry else { continue };
+        entries.push(group.members.iter().map(|m| m.lines.clone()).collect());
+        if opts.entry_ids {
+            out.push_str(&format!("#{} ", entries.len()));
+        }
         out.push_str(entry);
     }
 
@@ -240,9 +252,9 @@ pub fn compress(input: &str, opts: &Options) -> Summary {
     // Tiny or already-unique input: the header would make it bigger, so return it unchanged.
     let original = input.trim();
     if opts.passthrough_small && out.trim_end().chars().count() >= original.chars().count() {
-        return Summary { text: original.to_string(), input_lines, input_chars };
+        return Summary { text: original.to_string(), input_lines, input_chars, entries: Vec::new() };
     }
-    Summary { text: out.trim_end().to_string(), input_lines, input_chars }
+    Summary { text: out.trim_end().to_string(), input_lines, input_chars, entries }
 }
 
 // ───────────────────────────── 1. parse ─────────────────────────────
@@ -311,6 +323,8 @@ struct Record {
     important: bool,
     /// An exception line was already merged into this record's message.
     has_cause: bool,
+    /// The input lines this record came from, including its stack trace.
+    lines: Range<usize>,
 }
 
 /// Compile a regex once, the first time it's used.
@@ -477,13 +491,15 @@ fn parse_access(line: &str) -> Option<Record> {
         extra: Vec::new(),
         important: level >= Level::Warn,
         has_cause: false,
+        lines: 0..0,
     })
 }
 
 fn parse(input: &str) -> Vec<Record> {
     let mut records: Vec<Record> = Vec::new();
 
-    for raw in input.lines() {
+    for (index, raw) in input.lines().enumerate() {
+        let here = index..index + 1;
         let clean = ANSI_COLOR.replace_all(raw, "");
         let wrapped = unwrap_line(clean.trim_end());
         let inner = ANSI_COLOR.replace_all(&wrapped.line, "");
@@ -493,7 +509,7 @@ fn parse(input: &str) -> Vec<Record> {
         }
 
         if let Some(record) = parse_json(line.trim_start()).or_else(|| parse_access(line)) {
-            records.push(wrapped.finish(record));
+            records.push(Record { lines: here, ..wrapped.finish(record) });
             continue;
         }
 
@@ -504,9 +520,11 @@ fn parse(input: &str) -> Vec<Record> {
             let looks_new = LEVEL_PREFIX.is_match(rest.trim_start());
             if CONTINUATION.is_match(&rest) && !looks_new {
                 prev.extra.push(clip(rest.trim().to_string(), MAX_TRACE_CHARS));
+                prev.lines.end = here.end;
                 continue;
             }
             if time.is_none() && TRACEBACK.is_match(&rest) {
+                prev.lines.end = here.end;
                 continue;
             }
             // An exception line right after an error is that error's cause, so it joins
@@ -517,6 +535,7 @@ fn parse(input: &str) -> Vec<Record> {
                 let cause = clip(cause.split_whitespace().collect::<Vec<_>>().join(" "), MAX_LINE_CHARS);
                 prev.message = format!("{} → {cause}", prev.message);
                 prev.has_cause = true;
+                prev.lines.end = here.end;
                 continue;
             }
         }
@@ -560,8 +579,8 @@ fn parse(input: &str) -> Vec<Record> {
         let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
         let important = level >= Level::Warn || LOOKS_BAD.is_match(&message);
         let message = clip(message, MAX_LINE_CHARS);
-        let record = Record { date, time, level, message, extra: Vec::new(), important, has_cause: false };
-        records.push(wrapped.finish(record));
+        let record = Record { date, time, level, message, extra: Vec::new(), important, has_cause: false, lines: 0..0 };
+        records.push(Record { lines: here, ..wrapped.finish(record) });
     }
 
     records
@@ -736,7 +755,7 @@ fn parse_json(line: &str) -> Option<Record> {
     let message = parts.join(" ");
     let important = level >= Level::Warn || LOOKS_BAD.is_match(&message);
     let message = clip(message, MAX_LINE_CHARS);
-    Some(Record { date, time, level, message, extra, important, has_cause: false })
+    Some(Record { date, time, level, message, extra, important, has_cause: false, lines: 0..0 })
 }
 
 /// Remove and return the first of `keys` present in the JSON object.
@@ -1007,6 +1026,7 @@ struct Member {
     values: Vec<String>,
     when: Option<String>,
     position: usize,
+    lines: Range<usize>,
 }
 
 /// Records that share a level and a template.
@@ -1046,7 +1066,8 @@ impl Group {
         if self.extra.is_empty() && !record.extra.is_empty() {
             self.extra = record.extra;
         }
-        self.add_member(Member { values, when, position });
+        let lines = record.lines.clone();
+        self.add_member(Member { values, when, position, lines });
     }
 
     fn add_member(&mut self, member: Member) {
