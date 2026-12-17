@@ -233,6 +233,28 @@ komp app.log               # compress a file
 kubectl logs api | komp -  # compress stdin
 ```
 
+### Look behind a summary line
+
+A summary is short on purpose. When you or Claude need the exact lines behind one entry,
+ask for them by number:
+
+```bash
+komp --ids app.log                          # number the entries: #1, #2 …
+komp --entry 5 app.log                      # the first 20 original lines behind #5
+komp --entry 5 --offset 20 app.log          # the next page
+komp --entry 5 --contains timeout app.log   # only lines containing "timeout"
+```
+
+Each line shows its line number in the input. Pages hold at most 100 lines and about
+3,000 tokens, and long lines are cut. Secrets and personal data are removed as usual.
+
+Through MCP, summaries are numbered automatically and end with a line such as
+`[komp] summary 1: expand_entry shows the original lines of #1–#8`. Claude can then call
+`expand_entry` instead of asking for the whole log. The server keeps the last 8 summaries
+in memory only, never on disk, and forgets them when Claude Code stops it. The entry numbers
+and that last line added 19 to 23 estimated tokens to each MCP summary of the four test logs. Output without `--ids` is
+unchanged.
+
 For a whole team: commit this as `.mcp.json` in your repo and everyone who
 opens it in Claude Code (with komp installed) gets the tools automatically:
 
@@ -247,6 +269,7 @@ opens it in Claude Code (with komp installed) gets the tools automatically:
 | `compress_clipboard` | `max_entries?` | the clipboard |
 | `compress_file` | `path`, `max_entries?` | a file |
 | `compress_kubectl_logs` | `pod`, `namespace?`, `container?`, `since?`, `tail?`, `previous?`, `max_entries?` | `kubectl logs --timestamps` (current kube context) |
+| `expand_entry` | `entry`, `summary?`, `offset?`, `limit?`, `contains?` | a summary returned earlier in the session (original lines of one entry) |
 
 ## Project layout
 
@@ -256,6 +279,7 @@ src/
   lib.rs       declares the modules below
   compress.rs  the compressor (+ unit tests at the bottom)
   drain.rs     Drain template mining, tokenizing and masks
+  drill.rs     the original lines behind one summary entry
   input.rs     clipboard, file, stdin, kubectl
   mcp.rs       the MCP server: JSON-RPC over stdio (+ protocol tests)
 tests/
